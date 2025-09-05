@@ -81,7 +81,7 @@ start_python_server() {
     
     # Start the server in background
     cd dream_layer_backend
-    python "$server_file" > "../$log_file" 2>&1 &
+    $PYTHON_PATH "$server_file" > "../$log_file" 2>&1 &
     local pid=$!
     cd ..
     
@@ -129,6 +129,9 @@ cleanup() {
     kill_port 5002  # Flask (dream_layer)
     kill_port 5003  # Extras server
     kill_port 5004  # img2img server
+    kill_port 5005  # Run registry server
+    kill_port 5006  # Report bundle server
+    kill_port 5007  # img2txt server
     kill_port 8080  # Vite dev server
     
     print_success "Cleanup completed"
@@ -145,11 +148,44 @@ main() {
     SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     cd "$SCRIPT_DIR"
     
-    # Check if Python is available
-    if ! command -v python &> /dev/null; then
-        print_error "Python is not installed or not in PATH"
+    # Find the best available Python version (prefer 3.11, but allow 3.8-3.11)
+    PYTHON_PATH=""
+    
+    # Try Python versions in order of preference (3.11 first, then down to 3.8)
+    for version in "3.11" "3.10" "3.9" "3.8"; do
+        # Check Homebrew locations first
+        if [ -f "/opt/homebrew/bin/python${version}" ]; then
+            PYTHON_PATH="/opt/homebrew/bin/python${version}"
+            break
+        elif [ -f "/usr/local/bin/python${version}" ]; then
+            PYTHON_PATH="/usr/local/bin/python${version}"
+            break
+        elif command -v "python${version}" &> /dev/null; then
+            PYTHON_PATH="python${version}"
+            break
+        fi
+    done
+    
+    # Fallback to generic python3 if specific versions not found
+    if [ -z "$PYTHON_PATH" ] && command -v python3 &> /dev/null; then
+        PYTHON_VERSION=$(python3 --version 2>&1 | cut -d' ' -f2 | cut -d'.' -f1,2)
+        if [ "$(echo "$PYTHON_VERSION" | cut -d'.' -f1)" = "3" ]; then
+            local minor_version=$(echo "$PYTHON_VERSION" | cut -d'.' -f2)
+            if [ "$minor_version" -ge 8 ] && [ "$minor_version" -le 11 ]; then
+                PYTHON_PATH="python3"
+            fi
+        fi
+    fi
+    
+    if [ -z "$PYTHON_PATH" ]; then
+        print_error "No compatible Python version found (need Python 3.8-3.11)"
+        print_error "Please run ./install_mac_dependencies.sh first"
         exit 1
     fi
+    
+    # Get and display the actual version
+    ACTUAL_VERSION=$($PYTHON_PATH --version 2>&1 | cut -d' ' -f2)
+    print_status "Using Python: $PYTHON_PATH (version $ACTUAL_VERSION)"
     
     # Check if Node.js is available
     if ! command -v node &> /dev/null; then
@@ -180,6 +216,9 @@ main() {
     kill_port 5002  # Flask (dream_layer)
     kill_port 5003  # Extras server
     kill_port 5004  # img2img server
+    kill_port 5005  # Run registry server
+    kill_port 5006  # Report bundle server
+    kill_port 5007  # img2txt server
     kill_port 8080  # Vite dev server
     
     # Wait for ports to be freed
@@ -199,6 +238,21 @@ main() {
     
     # Start extras.py
     start_python_server "extras" "extras.py" 5003
+    
+    # Start run_registry.py
+    start_python_server "run_registry" "run_registry.py" 5005
+    
+    # Start report_bundle.py
+    start_python_server "report_bundle" "report_bundle.py" 5006
+
+    # Start img2txt_server.py
+    start_python_server "img2txt_server" "img2txt_server.py" 5007
+    
+    # Start localtunnel for external API access
+    if command -v lt >/dev/null 2>&1; then
+        lt --port 5002 > "logs/tunnel.log" 2>&1 &
+        echo $! > "logs/tunnel.pid"
+    fi
     
     # Start frontend
     print_status "Starting frontend development server..."
@@ -234,6 +288,9 @@ main() {
     print_status "  - txt2img server: http://localhost:5001"
     print_status "  - img2img server: http://localhost:5004"
     print_status "  - Extras server: http://localhost:5003"
+    print_status "  - Run registry server: http://localhost:5005"
+    print_status "  - Report bundle server: http://localhost:5006"
+    print_status "  - img2txt server: http://localhost:5007"
     print_status "  - Frontend: http://localhost:8080"
     print_status "  - ComfyUI: http://localhost:8188"
     

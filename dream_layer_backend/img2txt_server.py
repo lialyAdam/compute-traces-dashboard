@@ -12,6 +12,11 @@ from dream_layer_backend_utils import interrupt_workflow
 from dream_layer_backend_utils.api_key_injector import inject_api_keys_into_workflow
 from shared_utils import send_to_comfyui
 
+# ===== Add ComputeTracer =====
+from dream_layer_backend.compute_traces import ComputeTracer
+tracer = ComputeTracer()
+
+
 app = Flask(__name__)
 CORS(app, resources={
     r"/*": {
@@ -140,6 +145,12 @@ def handle_img2txt():
                     "message": "Missing required field: input_image"
                 }), 400
             
+
+             # ===== Start ComputeTracer run =====
+            tracer.start_run()
+            run_info = tracer.end_run(gpu_name="A6000")
+            print("Compute Tracer run info:", run_info)
+            # ================================
             # Direct Gemini API call (bypass ComfyUI)
             gemini_response = call_gemini_api_directly(data)
             print(f"✅ Direct Gemini API response received: {len(gemini_response)} chars")

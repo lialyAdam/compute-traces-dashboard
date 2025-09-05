@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SupplySight Compute Tracker</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+:root {
+  --bg-color: #121212;
+  --text-color: #fff;
+  --table-header-bg: #2a2a3b;
+  --table-row-bg: #1e1e2f;
+  --btn-bg: #00bfff;
+  --btn-hover: #009acd;
+  --header-gradient: linear-gradient(90deg, #00ffff, #ff00ff, #ff9900);
+}
+[data-theme="light"] {
+  --bg-color: #f5f5f5;
+  --text-color: #000;
+  --table-header-bg: #ddd;
+  --table-row-bg: #fff;
+  --btn-bg: #007bff;
+  --btn-hover: #0056b3;
+  --header-gradient: linear-gradient(90deg, #007bff, #00ff00, #ff6600);
+}
+body {
+  font-family: Arial, sans-serif;
+  background: var(--bg-color);
+  color: var(--text-color);
+  margin: 0;
+  padding: 20px;
+  transition: background 0.5s, color 0.5s;
+}
+h1 {
+  text-align: center;
+  background: var(--header-gradient);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: gradientAnim 5s linear infinite;
+  font-size: 2rem;
+}
+@keyframes gradientAnim {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+.container { max-width: 1000px; margin: auto; }
+button {
+  padding: 10px 20px;
+  margin: 10px 5px;
+  font-size: 16px;
+  cursor: pointer;
+  border: none;
+  border-radius: 6px;
+  background: var(--btn-bg);
+  color: #fff;
+  transition: 0.3s;
+}
+button:hover { background: var(--btn-hover); }
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 15px;
+  background: var(--table-row-bg);
+  border-radius: 10px;
+  overflow: hidden;
+  transition: transform 0.3s;
+  box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+}
+th, td {
+  border: 1px solid #444;
+  padding: 12px;
+  text-align: center;
+  transition: background 0.3s, transform 0.3s;
+}
+th { background: var(--table-header-bg); }
+tbody tr:hover { transform: scale(1.03); background: #555577; }
+canvas {
+  margin-top: 25px;
+  background: var(--table-row-bg);
+  border-radius: 12px;
+  padding: 10px;
+}
+</style>
+</head>
+<body data-theme="dark">
+<div class="container">
+<h1>SupplySight Compute Tracker</h1>
+<button id="runCompute">Run Compute</button>
+<button id="exportCSV">Export CSV</button>
+<button id="toggleTheme">Toggle Theme</button>
+
+<table id="traceTable">
+  <thead>
+    <tr>
+      <th>#</th>
+      <th>GPU</th>
+      <th>Time (s)</th>
+      <th>VRAM Peak</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr><td colspan="4">No traces yet</td></tr>
+  </tbody>
+</table>
+
+<canvas id="traceChart" height="250"></canvas>
+</div>
+
+<script>
+const runBtn = document.getElementById("runCompute");
+const exportBtn = document.getElementById("exportCSV");
+const toggleBtn = document.getElementById("toggleTheme");
+const tableBody = document.querySelector("#traceTable tbody");
+const bodyEl = document.body;
+
+let traces = [];
+
+const ctx = document.getElementById('traceChart').getContext('2d');
+
+// ألوان محسنة للقيم
+function getTimeColor(value, min, max) {
+  const threshold1 = min + (max - min) * 0.33;
+  const threshold2 = min + (max - min) * 0.66;
+  if (value <= threshold1) return "#00cc66";
+  if (value <= threshold2) return "#ffcc00";
+  return "#ff3333";
+}
+
+const chart = new Chart(ctx, {
+  type: 'line',
+  data: {
+    labels: [],
+    datasets: [
+      {
+        label: 'Time (s)',
+        data: [],
+        borderColor: '#00ffff',
+        backgroundColor: 'rgba(0,255,255,0.2)',
+        tension: 0.4,
+        pointRadius: 6,
+        pointHoverRadius: 8,
+        pointBackgroundColor: [],
+      },
+      {
+        label: 'VRAM Peak',
+        data: [],
+        borderColor: '#ff4c4c',
+        backgroundColor: 'rgba(255,76,76,0.2)',
+        tension: 0.4,
+        pointRadius: 6,
+        pointHoverRadius: 8,
+        pointBackgroundColor: [],
+      }
+    ]
+  },
+  options: {
+    responsive: true,
+    plugins: {
+      legend: { position: 'top', labels: { color: 'var(--text-color)' } }
+    },
+    scales: {
+      x: { ticks: { color: 'var(--text-color)' } },
+      y: { beginAtZero: true, ticks: { color: 'var(--text-color)' } }
+    }
+  }
+});
+
+function updateTable() {
+  if (traces.length === 0) {
+    tableBody.innerHTML = `<tr><td colspan="4">No traces yet</td></tr>`;
+    return;
+  }
+  const times = traces.map(t => t.time);
+  const minTime = Math.min(...times);
+  const maxTime = Math.max(...times);
+
+  tableBody.innerHTML = traces.map((t, i) => {
+    const timeColor = getTimeColor(t.time, minTime, maxTime);
+    if(t.vram_peak > 0) notifyVRAM(t.vram_peak);
+    return `
+      <tr>
+        <td>${i+1}</td>
+        <td>${t.gpu}</td>
+        <td style="background:${timeColor}; font-weight: bold;" title="Time: ${t.time} s">${t.time.toFixed(6)}</td>
+        <td style="font-weight: bold;" title="VRAM Peak: ${t.vram_peak}">${t.vram_peak}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function updateChart() {
+  const times = traces.map(t => t.time);
+  const minTime = Math.min(...times);
+  const maxTime = Math.max(...times);
+
+  chart.data.labels = traces.map((_, i) => i+1);
+  chart.data.datasets[0].data = times;
+  chart.data.datasets[0].pointBackgroundColor = traces.map(t => getTimeColor(t.time, minTime, maxTime));
+  chart.data.datasets[1].data = traces.map(t => t.vram_peak);
+  chart.data.datasets[1].pointBackgroundColor = traces.map(t => t.vram_peak > 0 ? '#ff0000' : '#00ff00');
+  chart.update();
+}
+
+function notifyVRAM(vram) {
+  const msg = `Warning: VRAM Peak is ${vram}!`;
+  if(Notification.permission === "granted") new Notification(msg);
+  const audio = new Audio("https://www.soundjay.com/buttons/sounds/beep-07.mp3");
+  audio.play();
+  console.warn(msg);
+}
+
+async function fetchLastTrace() {
+  try {
+    const res = await fetch("http://127.0.0.1:5007/last-trace");
+    const data = await res.json();
+    if (data.status === "success") {
+      traces.push(data.last_trace);
+      updateTable();
+      updateChart();
+    }
+  } catch (err) { console.error(err); }
+}
+
+runBtn.addEventListener("click", async () => {
+  try {
+    const res = await fetch("http://127.0.0.1:5007/run-compute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ runs: 1 })
+    });
+    await res.json();
+    fetchLastTrace();
+  } catch (err) { console.error(err); }
+});
+
+// تصدير CSV محسّن
+exportBtn.addEventListener("click", () => {
+  if (traces.length === 0) return;
+  let csvContent = "#,GPU,Time (s),VRAM Peak\n";
+  traces.forEach((t, i) => {
+    csvContent += `${i+1},${t.gpu},${t.time.toFixed(6)},${t.vram_peak}\n`;
+  });
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = "trace_results.csv";
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+});
+
+toggleBtn.addEventListener("click", () => {
+  bodyEl.dataset.theme = bodyEl.dataset.theme === "dark" ? "light" : "dark";
+});
+
+if(Notification.permission !== "granted") Notification.requestPermission();
+fetchLastTrace();
+</script>
+</body>
+</html>
